@@ -1,0 +1,27 @@
+# Run in Bash from the repository root.
+# Needs: make, file, and the aarch64-linux-gnu- GCC and binutils on PATH.
+
+# 1. Set up
+cd 01-toolchain/hello-shared
+export CROSS_COMPILE=aarch64-linux-gnu-
+
+# 2. Clean and build
+make clean
+make
+
+# 3. Check the architecture of both artifacts
+file hello libmessage.so
+
+# 4. Inspect dependencies and the runtime search path
+"${CROSS_COMPILE}readelf" -d hello | grep -E 'NEEDED|RUNPATH'
+"${CROSS_COMPILE}readelf" -d libmessage.so | grep NEEDED
+
+# 5. Inspect symbols
+"${CROSS_COMPILE}readelf" --dyn-syms -W hello | grep print_message
+"${CROSS_COMPILE}readelf" --dyn-syms -W libmessage.so | grep -E 'print_message|puts'
+
+# ---------------------------------------------------------------
+# OPTIONAL: ARM64 hardware only. Not part of automated verification.
+# Copy hello and libmessage.so into one directory on the target, then:
+#   ./hello
+# ---------------------------------------------------------------
