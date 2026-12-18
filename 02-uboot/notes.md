@@ -1,18 +1,25 @@
 # Notes
 
-U-Boot built from upstream source and booted to the `U-Boot>` prompt on a
-**Raspberry Pi 5** over the serial console (see `serial-output.log`). The same
-`u-boot.bin` is also prepared for a Raspberry Pi 4 in `boot-rpi4/`.
+U-Boot built from upstream source and booted to the `U-Boot>` prompt:
+
+- on a real **Raspberry Pi 5**, over the serial console
+  (`serial-output-rpi5.log`);
+- on an emulated **Raspberry Pi 4**, in QEMU 11.0.3 built from source
+  (`serial-output-rpi4.log`).
+
+The same `u-boot.bin` is used for both boards.
 
 ## Contents
 
-| Path                | What it is                                               |
-| ------------------- | -------------------------------------------------------- |
-| `u-boot/`           | Submodule: upstream U-Boot, tag `v2026.07` (`ece349ad`)  |
-| `firmware/`         | Submodule: `raspberrypi/firmware`, `master` at `65b6a5a` |
-| `boot-rpi4/`        | Boot partition contents for the Raspberry Pi 4           |
-| `boot-rpi5/`        | Boot partition contents for the Raspberry Pi 5           |
-| `serial-output.log` | Serial console capture of the Raspberry Pi 5 boot        |
+| Path                     | What it is                                               |
+| ------------------------ | -------------------------------------------------------- |
+| `u-boot/`                | Submodule: upstream U-Boot, tag `v2026.07` (`ece349ad`)  |
+| `firmware/`              | Submodule: `raspberrypi/firmware`, `master` at `65b6a5a` |
+| `qemu/`                  | Submodule: QEMU, tag `v11.0.3` (`aeec49e`)               |
+| `boot-rpi4/`             | Boot partition contents for the Raspberry Pi 4           |
+| `boot-rpi5/`             | Boot partition contents for the Raspberry Pi 5           |
+| `serial-output-rpi5.log` | Serial console capture, real Raspberry Pi 5              |
+| `serial-output-rpi4.log` | Console capture, Raspberry Pi 4 emulated in QEMU         |
 
 The sources are submodules, not copies: the repo stores only their URL and the
 exact commit used. To get them:
@@ -21,8 +28,11 @@ exact commit used. To get them:
 git submodule update --init --recursive
 ```
 
-Both are marked `shallow = true` in `.gitmodules`, so only the pinned commit is
-fetched.
+All three are marked `shallow = true` in `.gitmodules`, so only the pinned
+commit is fetched. `git submodule add` cannot take a tag, so each was first
+shallow-cloned at the tag (`git clone --depth=1 --branch <tag>`) and then
+registered with `git submodule add <url> <path>`, which reuses the existing
+clone and records its commit.
 
 ## Toolchain
 
@@ -152,3 +162,67 @@ Captured with `tio /dev/ttyACM0`. Boot chain, as seen in the log:
 
 The failures after that are expected at this stage: there is no OS on the card
 yet, so the EFI boot manager finds nothing to load (`Boot failed (err=-14)`).
+
+## Boot result (Raspberry Pi 4, emulated in QEMU)
+
+Run from `u-boot/build/`:
+
+```sh
+qemu-system-aarch64 -M raspi4b -kernel u-boot.bin \
+    -dtb arch/arm/dts/bcm2711-rpi-4-b.dtb \
+    -display none -serial null -serial mon:stdio
+```
+
+- `-M raspi4b` emulates a Raspberry Pi 4 Model B.
+- `-kernel` and `-dtb` load U-Boot and the device tree directly into memory.
+  QEMU does the job of the GPU firmware itself, so `start4.elf`, `fixup4.dat`
+  and `config.txt` are not used.
+- `-serial null -serial mon:stdio`: the first emulated UART (the PL011) is
+  discarded and the second (the mini-UART) goes to the terminal. U-Boot's
+  console is on the mini-UART here, because QEMU does not apply the
+  `disable-bt` overlay.
+- `mon:stdio` also gives access to the QEMU monitor: `Ctrl-A` then `X` quits.
+- The `-dtb` path is relative to the current directory. From `boot-rpi4/` it
+  is `-dtb bcm2711-rpi-4-b.dtb`.
+
+U-Boot reaches the `U-Boot>` prompt. Differences from real hardware, all from
+the emulated board, not from U-Boot:
+
+- `DRAM: 960 MiB`: QEMU's `raspi4b` model has less memory than a real board.
+- `USB DWC2` and `Net: No ethernet found`: QEMU emulates the older DWC2 USB
+  controller, and not the Pi 4's PCIe, USB 3 (XHCI) or GENET Ethernet.
+- `Card did not respond to voltage select! : -110`: no SD card image was
+  attached (`-sd` not given), so there is nothing to boot.
+
+
+## QEMU
+
+QEMU 11.0.3, built from source:
+
+```sh
+cd qemu
+mkdir build && cd build
+../configure --prefix=/usr/local --target-list=aarch64-softmmu --enable-slirp \
+    --disable-docs --disable-gtk --disable-sdl --disable-vnc \
+    --disable-curses --disable-spice --disable-guest-agent
+make -j$(nproc)
+sudo make install
+```
+
+- `--target-list=aarch64-softmmu` builds one emulator, `qemu-system-aarch64`
+  (a whole ARM64 machine), instead of one for every supported architecture.
+  That brings the build down to about 3,300 steps.
+- `--enable-slirp` gives user-mode networking without root or a host bridge.
+- The `--disable-*` options drop the display front-ends and extras that are not
+  needed for a serial console.
+- `KVM support: NO` is expected: KVM only speeds up guests with the host's
+  CPU architecture, and an ARM64 guest on an x86 host is fully emulated.
+
+`sudo make install` copies the programs to `/usr/local/bin` (on `PATH`) and
+the data files to `/usr/local/share/qemu`. Meson records every installed file
+in `build/meson-logs/install-log.txt`, and `sudo ninja uninstall` in `build/`
+removes them.
+
+`make install DESTDIR=<dir>` is the alternative used for staging: it puts
+`<dir>` in front of every install path, needs no `sudo` and touches nothing
+outside `<dir>`. Yocto's `do_install` works the same way, with `DESTDIR=${D}`.
