@@ -1,0 +1,12 @@
+[submodule "u-boot"]
+	path = 02-uboot/u-boot
+	url = https://github.com/u-boot/u-boot.git
+	shallow = true
+[submodule "firmware"]
+	path = 02-uboot/firmware
+	url = https://github.com/raspberrypi/firmware.git
+	shallow = true
+[submodule "qemu"]
+	path = 02-uboot/qemu
+	url = https://gitlab.com/qemu-project/qemu.git
+	shallow = true
